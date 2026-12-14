@@ -14,6 +14,7 @@ use crate::model::{health_status_from_pct, round1, DiskTelemetry};
 
 const BYTES_PER_GIB: f64 = 1_073_741_824.0;
 const BYTES_PER_MIB: f64 = 1_048_576.0;
+const DISK_IO_REFRESH_INTERVAL: Duration = Duration::from_millis(950);
 const SMART_REFRESH_INTERVAL: Duration = Duration::from_secs(30 * 60);
 
 const GENERIC_READ_WRITE: u32 = 0x8000_0000 | 0x4000_0000;
@@ -129,6 +130,17 @@ struct DiskIoState {
     read_bytes: u64,
     write_bytes: u64,
     instant: Instant,
+    last_read_mbs: f64,
+    last_write_mbs: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FallbackIoState {
+    acc_read_bytes: u64,
+    acc_write_bytes: u64,
+    instant: Instant,
+    last_read_mbs: f64,
+    last_write_mbs: f64,
 }
 
 struct PartitionGroup {
@@ -144,9 +156,9 @@ pub struct StorageCollector {
     disks: Disks,
     volume_map_cache: HashMap<String, Vec<u32>>,
     io_state: HashMap<u32, DiskIoState>,
+    fallback_io_state: HashMap<u32, FallbackIoState>,
     smart_cache: HashMap<u32, SmartCacheEntry>,
     logged_drives: HashSet<u32>,
-    last_sample_time: Instant,
 }
 
 impl StorageCollector {
@@ -160,9 +172,9 @@ impl StorageCollector {
             disks,
             volume_map_cache: HashMap::new(),
             io_state: HashMap::new(),
+            fallback_io_state: HashMap::new(),
             smart_cache: HashMap::new(),
             logged_drives: HashSet::new(),
-            last_sample_time: Instant::now(),
         };
 
         // Prime initial disk metrics and S.M.A.R.T. cache on startup.
@@ -173,11 +185,6 @@ impl StorageCollector {
     /// Samples all physical disks, grouping logical volumes (`C:`, `D:`, ...) by `PhysicalDriveN`.
     pub fn sample(&mut self) -> Vec<DiskTelemetry> {
         let now = Instant::now();
-        let fallback_dt = now
-            .duration_since(self.last_sample_time)
-            .as_secs_f64()
-            .max(0.001);
-        self.last_sample_time = now;
 
         self.disks.refresh(true);
 
@@ -258,7 +265,6 @@ impl StorageCollector {
             let (read_mbs, write_mbs) = self.sample_io_rates(
                 index,
                 now,
-                fallback_dt,
                 group.fallback_read_bytes,
                 group.fallback_write_bytes,
             );
@@ -287,39 +293,25 @@ impl StorageCollector {
         &mut self,
         disk_index: u32,
         now: Instant,
-        fallback_dt: f64,
         fallback_read_bytes: u64,
         fallback_write_bytes: u64,
     ) -> (f64, f64) {
         if let Some((curr_read, curr_write)) = read_disk_performance(disk_index) {
-            if let Some(prev) = self.io_state.get_mut(&disk_index) {
-                let dt = now.duration_since(prev.instant).as_secs_f64().max(0.001);
-                let delta_read = curr_read.saturating_sub(prev.read_bytes);
-                let delta_write = curr_write.saturating_sub(prev.write_bytes);
-                prev.read_bytes = curr_read;
-                prev.write_bytes = curr_write;
-                prev.instant = now;
-                return (
-                    round1(delta_read as f64 / (dt * BYTES_PER_MIB)),
-                    round1(delta_write as f64 / (dt * BYTES_PER_MIB)),
-                );
+            let mut slot = self.io_state.get(&disk_index).copied();
+            let rates = update_cumulative_io_rate(&mut slot, curr_read, curr_write, now);
+            if let Some(updated) = slot {
+                self.io_state.insert(disk_index, updated);
             }
-
-            self.io_state.insert(
-                disk_index,
-                DiskIoState {
-                    read_bytes: curr_read,
-                    write_bytes: curr_write,
-                    instant: now,
-                },
-            );
-            return (0.0, 0.0);
+            return rates;
         }
 
-        (
-            round1(fallback_read_bytes as f64 / (fallback_dt * BYTES_PER_MIB)),
-            round1(fallback_write_bytes as f64 / (fallback_dt * BYTES_PER_MIB)),
-        )
+        let mut slot = self.fallback_io_state.get(&disk_index).copied();
+        let rates =
+            update_fallback_io_rate(&mut slot, fallback_read_bytes, fallback_write_bytes, now);
+        if let Some(updated) = slot {
+            self.fallback_io_state.insert(disk_index, updated);
+        }
+        rates
     }
 
     fn get_or_refresh_smart(
@@ -382,6 +374,80 @@ impl StorageCollector {
 impl Default for StorageCollector {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+fn update_cumulative_io_rate(
+    slot: &mut Option<DiskIoState>,
+    curr_read: u64,
+    curr_write: u64,
+    now: Instant,
+) -> (f64, f64) {
+    match slot {
+        None => {
+            *slot = Some(DiskIoState {
+                read_bytes: curr_read,
+                write_bytes: curr_write,
+                instant: now,
+                last_read_mbs: 0.0,
+                last_write_mbs: 0.0,
+            });
+            (0.0, 0.0)
+        }
+        Some(prev) => {
+            let elapsed = now.saturating_duration_since(prev.instant);
+            if elapsed < DISK_IO_REFRESH_INTERVAL {
+                return (prev.last_read_mbs, prev.last_write_mbs);
+            }
+            let dt = elapsed.as_secs_f64().max(0.001);
+            let delta_read = curr_read.saturating_sub(prev.read_bytes);
+            let delta_write = curr_write.saturating_sub(prev.write_bytes);
+            let r = round1(delta_read as f64 / (dt * BYTES_PER_MIB));
+            let w = round1(delta_write as f64 / (dt * BYTES_PER_MIB));
+            prev.read_bytes = curr_read;
+            prev.write_bytes = curr_write;
+            prev.instant = now;
+            prev.last_read_mbs = r;
+            prev.last_write_mbs = w;
+            (r, w)
+        }
+    }
+}
+
+fn update_fallback_io_rate(
+    slot: &mut Option<FallbackIoState>,
+    delta_read: u64,
+    delta_write: u64,
+    now: Instant,
+) -> (f64, f64) {
+    match slot {
+        None => {
+            *slot = Some(FallbackIoState {
+                acc_read_bytes: 0,
+                acc_write_bytes: 0,
+                instant: now,
+                last_read_mbs: 0.0,
+                last_write_mbs: 0.0,
+            });
+            (0.0, 0.0)
+        }
+        Some(prev) => {
+            prev.acc_read_bytes = prev.acc_read_bytes.saturating_add(delta_read);
+            prev.acc_write_bytes = prev.acc_write_bytes.saturating_add(delta_write);
+            let elapsed = now.saturating_duration_since(prev.instant);
+            if elapsed < DISK_IO_REFRESH_INTERVAL {
+                return (prev.last_read_mbs, prev.last_write_mbs);
+            }
+            let dt = elapsed.as_secs_f64().max(0.001);
+            let r = round1(prev.acc_read_bytes as f64 / (dt * BYTES_PER_MIB));
+            let w = round1(prev.acc_write_bytes as f64 / (dt * BYTES_PER_MIB));
+            prev.acc_read_bytes = 0;
+            prev.acc_write_bytes = 0;
+            prev.instant = now;
+            prev.last_read_mbs = r;
+            prev.last_write_mbs = w;
+            (r, w)
+        }
     }
 }
 
@@ -1291,6 +1357,81 @@ mod tests {
         assert_eq!(
             parse_ata_identify_model(&sector).as_deref(),
             Some("Lexar 128GB SSD")
+        );
+    }
+
+    #[test]
+    fn disk_cumulative_io_rate_throttles_to_one_second() {
+        let t0 = Instant::now();
+        let mut slot = None;
+        let mib = BYTES_PER_MIB as u64;
+
+        // Initial tick initializes baseline at 0.0 MB/s.
+        assert_eq!(update_cumulative_io_rate(&mut slot, 100 * mib, 50 * mib, t0), (0.0, 0.0));
+
+        // 500ms tick returns cached rate without advancing baseline.
+        let t500 = t0 + Duration::from_millis(500);
+        assert_eq!(
+            update_cumulative_io_rate(&mut slot, 150 * mib, 75 * mib, t500),
+            (0.0, 0.0)
+        );
+
+        // 1000ms tick computes rate over the full 1s window: +100 MiB read, +40 MiB write.
+        let t1000 = t0 + Duration::from_millis(1000);
+        assert_eq!(
+            update_cumulative_io_rate(&mut slot, 200 * mib, 90 * mib, t1000),
+            (100.0, 40.0)
+        );
+
+        // 1500ms tick keeps cached (100.0, 40.0).
+        let t1500 = t0 + Duration::from_millis(1500);
+        assert_eq!(
+            update_cumulative_io_rate(&mut slot, 210 * mib, 95 * mib, t1500),
+            (100.0, 40.0)
+        );
+
+        // 2000ms tick updates to new 1s window rate: +20 MiB read, +10 MiB write.
+        let t2000 = t0 + Duration::from_millis(2000);
+        assert_eq!(
+            update_cumulative_io_rate(&mut slot, 220 * mib, 100 * mib, t2000),
+            (20.0, 10.0)
+        );
+    }
+
+    #[test]
+    fn disk_fallback_io_rate_accumulates_across_half_second_ticks() {
+        let t0 = Instant::now();
+        let mut slot = None;
+        let mib = BYTES_PER_MIB as u64;
+
+        assert_eq!(update_fallback_io_rate(&mut slot, 0, 0, t0), (0.0, 0.0));
+
+        // 500ms delta is accumulated, cached rate remains (0.0, 0.0).
+        let t500 = t0 + Duration::from_millis(500);
+        assert_eq!(
+            update_fallback_io_rate(&mut slot, 30 * mib, 10 * mib, t500),
+            (0.0, 0.0)
+        );
+
+        // 1000ms delta combines with 500ms delta -> (30+20) MiB read, (10+15) MiB write over 1s.
+        let t1000 = t0 + Duration::from_millis(1000);
+        assert_eq!(
+            update_fallback_io_rate(&mut slot, 20 * mib, 15 * mib, t1000),
+            (50.0, 25.0)
+        );
+
+        // 1500ms tick accumulates and returns cached (50.0, 25.0).
+        let t1500 = t0 + Duration::from_millis(1500);
+        assert_eq!(
+            update_fallback_io_rate(&mut slot, 5 * mib, 2 * mib, t1500),
+            (50.0, 25.0)
+        );
+
+        // 2000ms tick computes new window rate: (5+5) MiB read, (2+8) MiB write over 1s.
+        let t2000 = t0 + Duration::from_millis(2000);
+        assert_eq!(
+            update_fallback_io_rate(&mut slot, 5 * mib, 8 * mib, t2000),
+            (10.0, 10.0)
         );
     }
 }

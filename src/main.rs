@@ -34,6 +34,8 @@ use tray::{TrayCommand, TrayController};
 
 slint::include_modules!();
 
+const TELEMETRY_INTERVAL: Duration = Duration::from_millis(500);
+
 struct WorkerState {
     main_visible: bool,
     overlay_visible: bool,
@@ -172,7 +174,7 @@ fn run_cli_ticks(max_ticks: u64) {
         broadcaster.targets()
     );
 
-    let interval = Duration::from_secs(1);
+    let interval = TELEMETRY_INTERVAL;
     let mut next_tick = Instant::now();
     let stdout = io::stdout();
     let mut out = io::BufWriter::new(stdout.lock());
@@ -955,7 +957,7 @@ fn spawn_telemetry_worker(
         .spawn(move || {
             let mut collector = TelemetryCollector::new();
             let mut broadcaster = UdpBroadcaster::new(DEFAULT_UDP_PORT).ok();
-            let interval = Duration::from_secs(1);
+            let interval = TELEMETRY_INTERVAL;
 
             loop {
                 let udp_enabled = {
