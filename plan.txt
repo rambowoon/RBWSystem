@@ -1,0 +1,74 @@
+Tôi muốn xây dựng một ứng dụng theo dõi thông số phần cứng PC trên Windows bằng **Rust + Slint UI** (đóng gói thành 1 file `.exe` độc lập). 
+
+**Phạm vi hiện tại (Giai đoạn 1):** Chỉ tập trung hoàn thiện **bản PC trên Windows** trước. Tuy nhiên, hãy thiết kế tách bạch module phát dữ liệu qua mạng LAN (**UDP Broadcast cổng `9876` chuẩn JSON**) để ở **Giai đoạn 2** tôi sẽ viết thêm app Android (Kotlin + Jetpack Compose cho màn hình phụ) kết nối vào mà không cần sửa lại giao thức phía PC.
+
+### 1. Ràng buộc kỹ thuật & Bảo mật
+- **Ứng dụng sạch ở tầng người dùng:** Tuyệt đối **không dùng `WinRing0`** hay bất kỳ driver kernel `.sys` bên thứ ba nào để tránh bị Windows Defender chặn nhầm và tránh xung đột Anti-Cheat khi chơi game (Vanguard, EAC). Bỏ qua chỉ số nhiệt độ CPU.
+- **Tối ưu tài nguyên khi chơi game:** Tích hợp khay hệ thống (`tray-icon`). Khi bấm nút đóng cửa sổ (`X`), ứng dụng ẩn xuống khay hệ thống và **tạm dừng vòng lặp cập nhật giao diện Slint** để mức tiêu thụ CPU/GPU gần như bằng `0%`, chỉ giữ luồng phát UDP nếu người dùng đang bật chế độ gửi sang điện thoại.
+
+### 2. Nguồn thu thập dữ liệu trên Windows (Cập nhật mỗi 1 giây)
+- **CPU:** `% Load` qua crate `sysinfo`; `Clock (GHz)` qua Win32 API `CallNtPowerInformation` (`ProcessorInformation` lấy `CurrentMhz`).
+- **GPU (NVIDIA):** `% Load`, `Temp (°C)`, `Power (W)`, `Clock (MHz)`, `VRAM Used/Total (GB)` qua crate `nvml-wrapper` (gọi `nvml.dll` có sẵn trong driver NVIDIA; tự trả về `0` an toàn nếu không có card NVIDIA).
+- **RAM & Mạng:** `RAM Used/Total (GB)` và tốc độ mạng `Down / Up (Mbps)` qua `sysinfo`.
+- **Ổ cứng (Gom theo ổ vật lý):**
+  - Ánh xạ các phân vùng (`C:`, `D:`...) về đúng ổ vật lý (`PhysicalDriveN`) qua `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`.
+  - Cập nhật mỗi `1 giây`: `Used / Total / Free (GB)`, `% Used`, `Read / Write (MB/s)`.
+  - Cập nhật **1 lần lúc khởi động và lặp lại mỗi 30 phút**: Loại giao tiếp (`NVMe`, `SATA`, `HDD`), `% S.M.A.R.T. Health` và trạng thái (`Good`, `Warning`, `Critical`) qua Win32 `DeviceIoControl` (`IOCTL_STORAGE_QUERY_PROPERTY` cho NVMe, `SMART_RCV_DRIVE_DATA` cho SATA/HDD). Với ổ HDD không có chỉ số độ mòn phần trăm, gán `health_pct = 100` (`Good`) nếu ổ khỏe, hoặc `40` (`Critical`) nếu có cảnh báo lỗi.
+
+### 3. Chuẩn JSON phát qua UDP Broadcast (Port `9876`)
+Tách riêng struct dữ liệu `TelemetryPayload` (dùng `serde` + `serde_json`) để vừa đổ vào Slint UI vừa bắn UDP Broadcast ra các card mạng LAN vật lý:
+```json
+{
+  "cpu_load": 28,
+  "cpu_clock_ghz": 4.12,
+  "gpu_load": 68,
+  "gpu_temp": 61,
+  "gpu_power_w": 64,
+  "gpu_clock_mhz": 1746,
+  "vram_used_gb": 2.6,
+  "vram_total_gb": 4.0,
+  "ram_used_gb": 12.8,
+  "ram_total_gb": 32.0,
+  "net_down_mbps": 68.4,
+  "net_up_mbps": 14.2,
+  "disks": [
+    {
+      "index": 0,
+      "letters": "C:",
+      "bus": "NVMe",
+      "used_gb": 245,
+      "total_gb": 500,
+      "free_gb": 255,
+      "used_pct": 49,
+      "read_mbs": 412.5,
+      "write_mbs": 128.0,
+      "health_pct": 96,
+      "health_status": "Good"
+    }
+  ]
+}
+```
+
+### 4. Thiết kế giao diện Slint trên Windows
+- **Cấu hình Windows:** Nhúng manifest `PerMonitorV2` qua `winresource` để chữ sắc nét trên mọi màn hình; dùng font `Segoe UI` kết hợp `Consolas` cho các con số. Hỗ trợ chế độ `Always on Top`.
+- **Nền Dark Mode:** Nền chính `#0B0E14`, nền thẻ `#151B26`, ô phụ / rãnh thanh đo `#1E2634`.
+- **Thanh điều hướng mỏng trên cùng (cao ~36px):**
+  - Bên trái: Cụm chuyển tab `[ System | Storage ]` (tab đang chọn nền trắng `#F8FAFC` chữ đen, tab ẩn nền tối `#151B26` chữ xám).
+  - Bên phải: Các nút gạt gọn gồm `Auto switch: Off/On` (tự chuyển qua lại 2 tab mỗi 15s), `UDP: On/Off` (bật/tắt gửi dữ liệu cho app mobile sau này), và nút ghim `Pin`.
+- **Tab 1 (`System`) — Chia 3 cột ngang:**
+  - *Cột 1 (CPU):* Vòng cung tròn hiển thị `% Load` + ô nhỏ bên dưới ghi `Clock` (`GHz`).
+  - *Cột 2 (GPU):* Vòng cung tròn hiển thị `% Load` + 3 ô nhỏ bên dưới ghi `Temp` (`°C`), `Power` (`W`), `MHz`.
+  - *Cột 3 (Memory & Network):* 3 thẻ xếp dọc gồm `System RAM` (GB + `%` + thanh tiến trình), `GPU VRAM` (GB + `%` + thanh tiến trình), và `Network` (`↓ Down Mbps` xanh dương `#38BDF8`, `↑ Up Mbps` xanh lá `#22C55E`).
+- **Tab 2 (`Storage`) — Dàn hàng ngang các thẻ ổ vật lý (`C:`, `D:`, `E:`...):**
+  - Góc trên trái: ký tự ổ đĩa; góc trên phải: nhãn `NVMe` / `SATA` / `HDD`.
+  - Giữa thẻ: số `%` S.M.A.R.T. Health cỡ lớn kèm dòng `• Good / Warning / Critical · S.M.A.R.T. health`, bên dưới là 2 ô nhỏ `Read MB/s` và `Write MB/s`.
+  - Đáy thẻ: `XXX GB free` cỡ lớn, thanh tiến trình dung lượng và dòng `X of Y GB used` + `%`.
+- **Quy tắc đổi màu tự động (áp dụng cho mọi số `%`, vòng cung, thanh tiến trình và nhiệt độ GPU):**
+  - **Xanh lá (`#22C55E`):** CPU/GPU/RAM/VRAM `< 65%`; GPU Temp `< 70°C`; Disk Used `< 75%`; S.M.A.R.T. `>= 80%`.
+  - **Vàng (`#F59E0B`):** CPU/GPU/RAM/VRAM `65% – 84%`; GPU Temp `70°C – 82°C`; Disk Used `75% – 89%`; S.M.A.R.T. `50% – 79%`.
+  - **Đỏ (`#EF4444`):** CPU/GPU/RAM/VRAM `>= 85%`; GPU Temp `>= 83°C`; Disk Used `>= 90%`; S.M.A.R.T. `< 50%`.
+
+### Yêu cầu thực hiện
+Hãy làm theo **2 bước** để tôi dễ kiểm thử:
+1. **Bước 1:** Khởi tạo dự án Rust, viết hoàn chỉnh phần lõi đọc cảm biến + đóng gói JSON + phát UDP Broadcast (chưa làm giao diện Slint vội) và in log JSON ra console mỗi giây để tôi chạy thử và kiểm tra độ chính xác của thông số trên máy thật.
+2. **Bước 2:** Sau khi tôi xác nhận số liệu Bước 1 chuẩn xác, bạn mới dựng giao diện Slint, System Tray và cấu hình build release. Bắt đầu ngay với **Bước 1**.

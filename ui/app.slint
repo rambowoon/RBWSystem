@@ -1,0 +1,2146 @@
+export struct DiskCardData {
+    letters: string,
+    bus: string,
+    health-pct: int,
+    health-status: string,
+    health-color: color,
+    read-text: string,
+    write-text: string,
+    free-num-text: string,
+    used-summary-text: string,
+    used-pct: int,
+    used-color: color,
+}
+
+component ArcGauge inherits Rectangle {
+    in property <int> pct: 0;
+    in property <color> arc-color: #22C55E;
+    in property <color> track-color: #1E2634;
+    in property <color> label-color: #94A3B8;
+
+    min-width: 174px;
+    min-height: 174px;
+
+    property <float> clamped: Math.min(100, Math.max(1, root.pct));
+    property <float> sweep-deg: clamped * 2.7;
+    property <angle> end-angle: (135 + sweep-deg) * 1deg;
+
+    // Background 270-degree track
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.track-color;
+        stroke-width: 14px;
+        stroke-line-cap: round;
+        fill: transparent;
+
+        MoveTo {
+            x: 50 + 38 * Math.cos(135deg);
+            y: 50 + 38 * Math.sin(135deg);
+        }
+        ArcTo {
+            radius-x: 38;
+            radius-y: 38;
+            x-rotation: 0;
+            large-arc: true;
+            sweep: true;
+            x: 50 + 38 * Math.cos(405deg);
+            y: 50 + 38 * Math.sin(405deg);
+        }
+    }
+
+    // Active value arc
+    Path {
+        visible: root.pct > 0;
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.arc-color;
+        stroke-width: 14px;
+        stroke-line-cap: round;
+        fill: transparent;
+
+        MoveTo {
+            x: 50 + 38 * Math.cos(135deg);
+            y: 50 + 38 * Math.sin(135deg);
+        }
+        ArcTo {
+            radius-x: 38;
+            radius-y: 38;
+            x-rotation: 0;
+            large-arc: root.sweep-deg > 180;
+            sweep: true;
+            x: 50 + 38 * Math.cos(root.end-angle);
+            y: 50 + 38 * Math.sin(root.end-angle);
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: root.pct;
+                font-size: 46px;
+                font-weight: 700;
+                color: root.arc-color;
+                vertical-alignment: bottom;
+            }
+
+            VerticalLayout {
+                alignment: end;
+                padding-bottom: 6px;
+
+                Text {
+                    text: "%";
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: root.arc-color;
+                }
+            }
+        }
+
+        Text {
+            text: "Load";
+            font-size: 13px;
+            font-weight: 600;
+            color: root.label-color;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component ProgressBar inherits Rectangle {
+    in property <int> pct: 0;
+    in property <color> bar-color: #22C55E;
+    in property <color> track-color: #1E2634;
+
+    height: 10px;
+    border-radius: 5px;
+    background: root.track-color;
+    clip: true;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width * (Math.min(100, Math.max(0, root.pct)) / 100.0);
+        height: 100%;
+        border-radius: 5px;
+        background: root.bar-color;
+    }
+}
+
+component TopToggleButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active: false;
+    in property <bool> show-dot: false;
+    in property <color> dot-color: #22C55E;
+    in property <color> bg-normal: #151B26;
+    in property <color> bg-hover: #1E2634;
+    in property <color> border-normal: #1E2634;
+    in property <color> border-active: #334155;
+    in property <color> text-normal: #CBD5E1;
+    in property <color> text-active: #F8FAFC;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 9px;
+    background: touch.has-hover ? root.bg-hover : root.bg-normal;
+    border-width: 1px;
+    border-color: root.active ? root.border-active : root.border-normal;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 6px;
+        alignment: center;
+
+        if root.show-dot: Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            y: (parent.height - self.height) / 2;
+            background: root.active ? root.dot-color : #64748B;
+        }
+
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            color: root.active ? root.text-active : root.text-normal;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component SettingCheckRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    in property <color> bg-row: #1B2332;
+    in property <color> border-col: #334155;
+    in property <color> text-col: #F8FAFC;
+    callback toggled();
+
+    height: 38px;
+    border-radius: 9px;
+    background: touch.has-hover ? root.border-col : root.bg-row;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        alignment: space-between;
+
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: 600;
+            color: root.text-col;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 5px;
+            background: root.checked ? #22C55E : transparent;
+            border-width: 2px;
+            border-color: root.checked ? #22C55E : #64748B;
+
+            if root.checked: Path {
+                width: 12px;
+                height: 12px;
+                x: 4px;
+                y: 4px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: #FFFFFF;
+                stroke-width: 2.5px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                fill: transparent;
+                commands: "M 3 8.5 L 6.5 12 L 13 4.5";
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "RBW System Monitor";
+    icon: root.window-icon;
+    background: root.bg-main;
+    default-font-family: "Segoe UI";
+
+    preferred-width: 920px;
+    preferred-height: 530px;
+    min-width: 800px;
+    min-height: 490px;
+
+    in property <image> window-icon;
+
+    in-out property <int> active-tab: 0;
+    in-out property <bool> auto-switch: false;
+    in-out property <bool> udp-enabled: true;
+    in-out property <bool> pinned: false;
+    in property <bool> is-admin: false;
+    in-out property <bool> opt-run-as-admin: false;
+    in-out property <bool> opt-start-with-windows: false;
+    in-out property <bool> opt-start-minimized: false;
+
+    in-out property <bool> light-mode: false;
+    in-out property <bool> overlay-vertical: false;
+    in-out property <bool> opt-overlay-click-through: false;
+    in-out property <int> overlay-opacity: 75;
+    in-out property <bool> opt-show-cpu: true;
+    in-out property <bool> opt-show-cpu-clock: false;
+    in-out property <bool> opt-show-gpu: true;
+    in-out property <bool> opt-show-gpu-temp: false;
+    in-out property <bool> opt-show-ram: true;
+    in-out property <bool> opt-show-vram: false;
+    in-out property <bool> opt-show-net: true;
+
+    property <color> bg-main: root.light-mode ? #F1F5F9 : #0B0E14;
+    property <color> bg-card: root.light-mode ? #FFFFFF : #151B26;
+    property <color> bg-sub: root.light-mode ? #E2E8F0 : #1B2332;
+    property <color> border-col: root.light-mode ? #CBD5E1 : #1E2634;
+    property <color> track-col: root.light-mode ? #E2E8F0 : #1E2634;
+    property <color> text-primary: root.light-mode ? #0F172A : #F8FAFC;
+    property <color> text-muted: root.light-mode ? #475569 : #94A3B8;
+    property <color> tab-active-bg: root.light-mode ? #0F172A : #F8FAFC;
+    property <color> tab-active-fg: root.light-mode ? #FFFFFF : #0B0E14;
+    property <color> cpu-title-col: root.light-mode ? #0284C7 : #38BDF8;
+    property <color> gpu-title-col: root.light-mode ? #D97706 : #F59E0B;
+    property <color> net-down-col: root.light-mode ? #0284C7 : #38BDF8;
+    property <color> net-up-col: root.light-mode ? #16A34A : #22C55E;
+    property <color> read-col: root.light-mode ? #0284C7 : #38BDF8;
+    property <color> write-col: root.light-mode ? #D97706 : #F59E0B;
+
+    in property <int> cpu-load: 0;
+    in property <color> cpu-color: #22C55E;
+    in property <string> cpu-clock-num: "0.00";
+
+    in property <int> gpu-load: 0;
+    in property <color> gpu-color: #22C55E;
+    in property <int> gpu-temp: -1;
+    in property <color> gpu-temp-color: #22C55E;
+    in property <int> gpu-power: -1;
+    in property <int> gpu-clock: -1;
+
+    in property <string> ram-used-text: "0.0";
+    in property <string> ram-total-text: "0.0";
+    in property <int> ram-pct: 0;
+    in property <color> ram-color: #22C55E;
+
+    in property <string> vram-used-text: "0.0";
+    in property <string> vram-total-text: "0.0";
+    in property <int> vram-pct: 0;
+    in property <color> vram-color: #22C55E;
+
+    in property <string> net-down-text: "0.0";
+    in property <string> net-up-text: "0.0";
+
+    in property <[DiskCardData]> disks: [];
+
+    callback tab-manually-selected(int);
+    callback toggle-auto-switch();
+    callback toggle-udp();
+    callback toggle-pin();
+    callback set-light-mode(bool);
+    callback set-overlay-vertical(bool);
+    callback toggle-overlay-click-through();
+    callback set-overlay-opacity(int);
+    callback toggle-overlay-item(string);
+    callback toggle-run-as-admin();
+    callback restart-as-admin();
+    callback toggle-start-with-windows();
+    callback toggle-start-minimized();
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+
+        // Top Navigation Bar
+        Rectangle {
+            height: 38px;
+            background: transparent;
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: space-between;
+
+                // Left: [ System | Storage ] Tab Group
+                Rectangle {
+                    height: 36px;
+                    background: root.bg-card;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: root.border-col;
+
+                    HorizontalLayout {
+                        padding: 3px;
+                        spacing: 3px;
+
+                        Rectangle {
+                            width: 102px;
+                            border-radius: 7px;
+                            background: root.active-tab == 0 ? root.tab-active-bg : root.bg-card;
+
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.tab-manually-selected(0); }
+                            }
+
+                            Text {
+                                text: "System";
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: root.active-tab == 0 ? root.tab-active-fg : root.text-muted;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            width: 102px;
+                            border-radius: 7px;
+                            background: root.active-tab == 1 ? root.tab-active-bg : root.bg-card;
+
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.tab-manually-selected(1); }
+                            }
+
+                            Text {
+                                text: "Storage";
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: root.active-tab == 1 ? root.tab-active-fg : root.text-muted;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                // Right: Auto switch, UDP, Pin, Settings
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    TopToggleButton {
+                        text: root.auto-switch ? "Auto switch: On" : "Auto switch: Off";
+                        active: root.auto-switch;
+                        show-dot: true;
+                        dot-color: #38BDF8;
+                        bg-normal: root.bg-card;
+                        bg-hover: root.bg-sub;
+                        border-normal: root.border-col;
+                        border-active: root.text-muted;
+                        text-normal: root.text-muted;
+                        text-active: root.text-primary;
+                        clicked => { root.toggle-auto-switch(); }
+                    }
+
+                    TopToggleButton {
+                        text: root.udp-enabled ? "UDP: On" : "UDP: Off";
+                        active: root.udp-enabled;
+                        show-dot: true;
+                        dot-color: #22C55E;
+                        bg-normal: root.bg-card;
+                        bg-hover: root.bg-sub;
+                        border-normal: root.border-col;
+                        border-active: root.text-muted;
+                        text-normal: root.text-muted;
+                        text-active: root.text-primary;
+                        clicked => { root.toggle-udp(); }
+                    }
+
+                    Rectangle {
+                        height: 34px;
+                        border-radius: 9px;
+                        background: root.pinned ? root.tab-active-bg : (pin-touch.has-hover ? root.bg-sub : root.bg-card);
+                        border-width: 1px;
+                        border-color: root.pinned ? root.tab-active-bg : root.border-col;
+
+                        pin-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.toggle-pin(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 11px;
+                            padding-right: 11px;
+                            spacing: 6px;
+                            alignment: center;
+
+                            Path {
+                                width: 12px;
+                                height: 12px;
+                                y: (parent.height - self.height) / 2;
+                                viewbox-x: 0;
+                                viewbox-y: 0;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                fill: root.pinned ? root.tab-active-fg : root.text-muted;
+                                commands: "M 5 2 L 11 2 L 10 7 L 13 10 L 13 11 L 9 11 L 9 15 L 7 15 L 7 11 L 3 11 L 3 10 L 6 7 Z";
+                            }
+
+                            Text {
+                                text: "Pin";
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: root.pinned ? root.tab-active-fg : root.text-primary;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 34px;
+                        border-radius: 9px;
+                        background: root.active-tab == 2 ? root.tab-active-bg : (cfg-touch.has-hover ? root.bg-sub : root.bg-card);
+                        border-width: 1px;
+                        border-color: root.active-tab == 2 ? root.tab-active-bg : root.border-col;
+
+                        cfg-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.tab-manually-selected(root.active-tab == 2 ? 0 : 2);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 11px;
+                            padding-right: 11px;
+                            spacing: 6px;
+                            alignment: center;
+
+                            Path {
+                                width: 13px;
+                                height: 13px;
+                                y: (parent.height - self.height) / 2;
+                                viewbox-x: 0;
+                                viewbox-y: 0;
+                                viewbox-width: 16;
+                                viewbox-height: 16;
+                                stroke: root.active-tab == 2 ? root.tab-active-fg : root.text-muted;
+                                stroke-width: 1.7px;
+                                fill: transparent;
+                                commands: "M 8 5.2 A 2.8 2.8 0 1 0 8 10.8 A 2.8 2.8 0 1 0 8 5.2 M 8 1.5 L 8 3.2 M 8 12.8 L 8 14.5 M 1.5 8 L 3.2 8 M 12.8 8 L 14.5 8 M 3.4 3.4 L 4.6 4.6 M 11.4 11.4 L 12.6 12.6 M 12.6 3.4 L 11.4 4.6 M 4.6 11.4 L 3.4 12.6";
+                            }
+
+                            Text {
+                                text: "Cài đặt";
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: root.active-tab == 2 ? root.tab-active-fg : root.text-primary;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tab 0: System (3 Horizontal Columns matching reference image)
+        if root.active-tab == 0: HorizontalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+
+            // Column 1: CPU
+            Rectangle {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                background: root.bg-card;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: root.border-col;
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "CPU";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: root.cpu-title-col;
+                    }
+
+                    ArcGauge {
+                        vertical-stretch: 1;
+                        pct: root.cpu-load;
+                        arc-color: root.cpu-color;
+                        track-color: root.track-col;
+                        label-color: root.text-muted;
+                    }
+
+                    Rectangle {
+                        background: root.bg-sub;
+                        border-radius: 10px;
+                        min-height: 64px;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: "Clock";
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: root.text-muted;
+                                horizontal-alignment: center;
+                            }
+
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 4px;
+
+                                Text {
+                                    text: root.cpu-clock-num;
+                                    font-size: 23px;
+                                    font-weight: 700;
+                                    color: root.text-primary;
+                                    vertical-alignment: bottom;
+                                }
+
+                                VerticalLayout {
+                                    alignment: end;
+                                    padding-bottom: 3px;
+
+                                    Text {
+                                        text: "GHz";
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: root.text-muted;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Column 2: GPU
+            Rectangle {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                background: root.bg-card;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: root.border-col;
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "GPU";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: root.gpu-title-col;
+                    }
+
+                    ArcGauge {
+                        vertical-stretch: 1;
+                        pct: root.gpu-load;
+                        arc-color: root.gpu-color;
+                        track-color: root.track-col;
+                        label-color: root.text-muted;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        // Temp box
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            preferred-width: 0px;
+                            background: root.bg-sub;
+                            border-radius: 10px;
+                            min-height: 64px;
+
+                            VerticalLayout {
+                                padding: 8px;
+                                alignment: center;
+                                spacing: 2px;
+
+                                Text {
+                                    text: "Temp";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: root.text-muted;
+                                    horizontal-alignment: center;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 1px;
+
+                                    Text {
+                                        text: root.gpu-temp >= 0 ? root.gpu-temp : "--";
+                                        font-size: 21px;
+                                        font-weight: 700;
+                                        color: root.gpu-temp >= 0 ? root.gpu-temp-color : root.text-muted;
+                                        vertical-alignment: bottom;
+                                    }
+
+                                    if root.gpu-temp >= 0: VerticalLayout {
+                                        alignment: end;
+                                        padding-bottom: 2px;
+
+                                        Text {
+                                            text: "°C";
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            color: root.gpu-temp-color;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Power box
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            preferred-width: 0px;
+                            background: root.bg-sub;
+                            border-radius: 10px;
+                            min-height: 64px;
+
+                            VerticalLayout {
+                                padding: 8px;
+                                alignment: center;
+                                spacing: 2px;
+
+                                Text {
+                                    text: "Power";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: root.text-muted;
+                                    horizontal-alignment: center;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: root.gpu-power >= 0 ? root.gpu-power : "--";
+                                        font-size: 21px;
+                                        font-weight: 700;
+                                        color: root.gpu-power >= 0 ? root.text-primary : root.text-muted;
+                                        vertical-alignment: bottom;
+                                    }
+
+                                    if root.gpu-power >= 0: VerticalLayout {
+                                        alignment: end;
+                                        padding-bottom: 2px;
+
+                                        Text {
+                                            text: "W";
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            color: root.text-muted;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // MHz box
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            preferred-width: 0px;
+                            background: root.bg-sub;
+                            border-radius: 10px;
+                            min-height: 64px;
+
+                            VerticalLayout {
+                                padding: 8px;
+                                alignment: center;
+                                spacing: 2px;
+
+                                Text {
+                                    text: "MHz";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: root.text-muted;
+                                    horizontal-alignment: center;
+                                }
+
+                                Text {
+                                    text: root.gpu-clock >= 0 ? root.gpu-clock : "--";
+                                    font-size: 21px;
+                                    font-weight: 700;
+                                    color: root.gpu-clock >= 0 ? root.text-primary : root.text-muted;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Column 3: Memory & Network (3 stacked cards)
+            VerticalLayout {
+                horizontal-stretch: 1.1;
+                preferred-width: 0px;
+                spacing: 14px;
+
+                // Card 1: System RAM
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: root.bg-card;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: root.border-col;
+
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: "System RAM";
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: root.ram-color;
+                            }
+
+                            Text {
+                                text: root.ram-pct + "%";
+                                font-size: 15px;
+                                font-weight: 700;
+                                color: root.ram-color;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+
+                            Text {
+                                text: root.ram-used-text;
+                                font-size: 30px;
+                                font-weight: 700;
+                                color: root.text-primary;
+                                vertical-alignment: bottom;
+                            }
+
+                            VerticalLayout {
+                                alignment: end;
+                                padding-bottom: 4px;
+
+                                Text {
+                                    text: "/ " + root.ram-total-text + " GB";
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: root.text-muted;
+                                }
+                            }
+                        }
+
+                        ProgressBar {
+                            pct: root.ram-pct;
+                            bar-color: root.ram-color;
+                            track-color: root.track-col;
+                        }
+                    }
+                }
+
+                // Card 2: GPU VRAM
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: root.bg-card;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: root.border-col;
+
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 8px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: "GPU VRAM";
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: root.vram-color;
+                            }
+
+                            Text {
+                                text: root.vram-pct + "%";
+                                font-size: 15px;
+                                font-weight: 700;
+                                color: root.vram-color;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+
+                            Text {
+                                text: root.vram-used-text;
+                                font-size: 30px;
+                                font-weight: 700;
+                                color: root.text-primary;
+                                vertical-alignment: bottom;
+                            }
+
+                            VerticalLayout {
+                                alignment: end;
+                                padding-bottom: 4px;
+
+                                Text {
+                                    text: "/ " + root.vram-total-text + " GB";
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    color: root.text-muted;
+                                }
+                            }
+                        }
+
+                        ProgressBar {
+                            pct: root.vram-pct;
+                            bar-color: root.vram-color;
+                            track-color: root.track-col;
+                        }
+                    }
+                }
+
+                // Card 3: Network
+                Rectangle {
+                    vertical-stretch: 0.85;
+                    background: root.bg-card;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: root.border-col;
+
+                    HorizontalLayout {
+                        padding: 18px;
+                        spacing: 16px;
+                        alignment: space-around;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            preferred-width: 0px;
+                            alignment: center;
+                            spacing: 4px;
+
+                            Text {
+                                text: "↓ Down Mbps";
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: root.text-muted;
+                            }
+
+                            Text {
+                                text: root.net-down-text;
+                                font-size: 30px;
+                                font-weight: 700;
+                                color: root.net-down-col;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            preferred-width: 0px;
+                            alignment: center;
+                            spacing: 4px;
+
+                            Text {
+                                text: "↑ Up Mbps";
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: root.text-muted;
+                            }
+
+                            Text {
+                                text: root.net-up-text;
+                                font-size: 30px;
+                                font-weight: 700;
+                                color: root.net-up-col;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tab 1: Storage (Horizontal Row of Physical Drives matching reference image 2)
+        if root.active-tab == 1: Flickable {
+            vertical-stretch: 1;
+            content-width: Math.max(self.width, root.disks.length * 256px - 14px);
+            content-height: self.height;
+
+            HorizontalLayout {
+                width: parent.content-width;
+                height: parent.content-height;
+                spacing: 14px;
+
+                if root.disks.length == 0: Rectangle {
+                    horizontal-stretch: 1;
+                    background: root.bg-card;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: root.border-col;
+
+                    Text {
+                        text: "Detecting physical storage drives...";
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: root.text-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                for disk in root.disks: Rectangle {
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                    min-width: 242px;
+                    background: root.bg-card;
+                    border-radius: 14px;
+                    border-width: 1px;
+                    border-color: root.border-col;
+
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        alignment: space-between;
+
+                        // Top: Drive letters + Bus badge
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: disk.letters;
+                                font-size: 22px;
+                                font-weight: 700;
+                                color: root.text-primary;
+                                vertical-alignment: center;
+                            }
+
+                            Rectangle {
+                                height: 26px;
+                                border-radius: 8px;
+                                background: root.bg-sub;
+
+                                HorizontalLayout {
+                                    padding-left: 11px;
+                                    padding-right: 11px;
+
+                                    Text {
+                                        text: disk.bus;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: root.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Middle: Centered S.M.A.R.T. Health % + Read/Write MB/s
+                        VerticalLayout {
+                            spacing: 14px;
+                            alignment: center;
+
+                            VerticalLayout {
+                                spacing: 4px;
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: disk.health-pct;
+                                        font-size: 52px;
+                                        font-weight: 700;
+                                        color: disk.health-color;
+                                        vertical-alignment: bottom;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: end;
+                                        padding-bottom: 7px;
+
+                                        Text {
+                                            text: "%";
+                                            font-size: 26px;
+                                            font-weight: 700;
+                                            color: disk.health-color;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 0px;
+
+                                    Text {
+                                        text: "• " + disk.health-status;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: disk.health-color;
+                                    }
+
+                                    Text {
+                                        text: " · S.M.A.R.T. health";
+                                        font-size: 13px;
+                                        font-weight: 500;
+                                        color: root.text-muted;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    preferred-width: 0px;
+                                    background: root.bg-sub;
+                                    border-radius: 10px;
+                                    min-height: 64px;
+
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        alignment: center;
+                                        spacing: 3px;
+
+                                        Text {
+                                            text: "Read MB/s";
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            color: root.text-muted;
+                                        }
+
+                                        Text {
+                                            text: disk.read-text;
+                                            font-size: 22px;
+                                            font-weight: 700;
+                                            color: root.read-col;
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    preferred-width: 0px;
+                                    background: root.bg-sub;
+                                    border-radius: 10px;
+                                    min-height: 64px;
+
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        alignment: center;
+                                        spacing: 3px;
+
+                                        Text {
+                                            text: "Write MB/s";
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            color: root.text-muted;
+                                        }
+
+                                        Text {
+                                            text: disk.write-text;
+                                            font-size: 22px;
+                                            font-weight: 700;
+                                            color: root.write-col;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bottom: Free GB + Progress bar + Used summary
+                        VerticalLayout {
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 5px;
+
+                                Text {
+                                    text: disk.free-num-text;
+                                    font-size: 24px;
+                                    font-weight: 700;
+                                    color: root.text-primary;
+                                    vertical-alignment: bottom;
+                                }
+
+                                VerticalLayout {
+                                    alignment: end;
+                                    padding-bottom: 3px;
+
+                                    Text {
+                                        text: "GB free";
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: root.text-muted;
+                                    }
+                                }
+                            }
+
+                            ProgressBar {
+                                pct: disk.used-pct;
+                                bar-color: disk.used-color;
+                                track-color: root.track-col;
+                            }
+
+                            HorizontalLayout {
+                                alignment: space-between;
+
+                                Text {
+                                    text: disk.used-summary-text;
+                                    font-size: 13px;
+                                    font-weight: 500;
+                                    color: root.text-muted;
+                                }
+
+                                Text {
+                                    text: disk.used-pct + "%";
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    color: disk.used-color;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tab 2: Settings Panel
+        if root.active-tab == 2: HorizontalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+
+            // Left Column: Theme & Overlay Layout/Opacity
+            Rectangle {
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                background: root.bg-card;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: root.border-col;
+                clip: true;
+
+                Flickable {
+                    content-height: left-settings-col.preferred-height;
+
+                    left-settings-col := VerticalLayout {
+                        width: parent.width;
+                        padding: 18px;
+                        spacing: 12px;
+                        alignment: start;
+
+                        Text {
+                            text: "Giao diện & Overlay";
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: root.text-primary;
+                        }
+
+                    // Theme Selector
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: "Chế độ màu (Theme)";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: root.text-muted;
+                        }
+
+                        Rectangle {
+                            height: 40px;
+                            background: root.bg-sub;
+                            border-radius: 10px;
+
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    border-radius: 7px;
+                                    background: !root.light-mode ? root.tab-active-bg : transparent;
+
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.set-light-mode(false); }
+                                    }
+
+                                    Text {
+                                        text: "Dark Mode";
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: !root.light-mode ? root.tab-active-fg : root.text-muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    border-radius: 7px;
+                                    background: root.light-mode ? root.tab-active-bg : transparent;
+
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.set-light-mode(true); }
+                                    }
+
+                                    Text {
+                                        text: "Light Mode";
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: root.light-mode ? root.tab-active-fg : root.text-muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Overlay Orientation Selector
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: "Hướng hiển thị Overlay (Pin)";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: root.text-muted;
+                        }
+
+                        Rectangle {
+                            height: 40px;
+                            background: root.bg-sub;
+                            border-radius: 10px;
+
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    border-radius: 7px;
+                                    background: !root.overlay-vertical ? root.tab-active-bg : transparent;
+
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.set-overlay-vertical(false); }
+                                    }
+
+                                    Text {
+                                        text: "Hiển thị Ngang";
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: !root.overlay-vertical ? root.tab-active-fg : root.text-muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    border-radius: 7px;
+                                    background: root.overlay-vertical ? root.tab-active-bg : transparent;
+
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.set-overlay-vertical(true); }
+                                    }
+
+                                    Text {
+                                        text: "Hiển thị Dọc";
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: root.overlay-vertical ? root.tab-active-fg : root.text-muted;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Overlay Opacity Slider
+                    VerticalLayout {
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: "Độ mờ nền Overlay";
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: root.text-muted;
+                            }
+
+                            Text {
+                                text: root.overlay-opacity + "%";
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: root.text-primary;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 8px;
+                                background: dec-touch.has-hover ? root.border-col : root.bg-sub;
+
+                                dec-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.set-overlay-opacity(Math.max(20, root.overlay-opacity - 10));
+                                    }
+                                }
+
+                                Text {
+                                    text: "−";
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    color: root.text-primary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 32px;
+                                background: transparent;
+
+                                slider-track := Rectangle {
+                                    height: 10px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 5px;
+                                    background: root.bg-sub;
+                                    clip: true;
+
+                                    Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: parent.width * ((root.overlay-opacity - 20) / 80.0);
+                                        height: 100%;
+                                        border-radius: 5px;
+                                        background: #38BDF8;
+                                    }
+                                }
+
+                                slider-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.set-overlay-opacity(Math.min(100, Math.max(20, Math.round(20 + (self.mouse-x / self.width) * 80))));
+                                    }
+                                    moved => {
+                                        if self.pressed {
+                                            root.set-overlay-opacity(Math.min(100, Math.max(20, Math.round(20 + (self.mouse-x / self.width) * 80))));
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 8px;
+                                background: inc-touch.has-hover ? root.border-col : root.bg-sub;
+
+                                inc-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.set-overlay-opacity(Math.min(100, root.overlay-opacity + 10));
+                                    }
+                                }
+
+                                Text {
+                                    text: "+";
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    color: root.text-primary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        SettingCheckRow {
+                            label: "Khóa chuột xuyên qua Overlay (Chơi game)";
+                            checked: root.opt-overlay-click-through;
+                            bg-row: root.bg-sub;
+                            border-col: root.border-col;
+                            text-col: root.text-primary;
+                            toggled => { root.toggle-overlay-click-through(); }
+                        }
+                    }
+
+                    // Startup & Tray Behavior
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: "Khởi động & Khay hệ thống";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: root.text-muted;
+                        }
+
+                        SettingCheckRow {
+                            label: "Khởi động cùng Windows";
+                            checked: root.opt-start-with-windows;
+                            bg-row: root.bg-sub;
+                            border-col: root.border-col;
+                            text-col: root.text-primary;
+                            toggled => { root.toggle-start-with-windows(); }
+                        }
+
+                        SettingCheckRow {
+                            label: "Tự động ẩn xuống khay hệ thống khi mở";
+                            checked: root.opt-start-minimized;
+                            bg-row: root.bg-sub;
+                            border-col: root.border-col;
+                            text-col: root.text-primary;
+                            toggled => { root.toggle-start-minimized(); }
+                        }
+                    }
+
+                    // System Privilege (Optional Admin for USB S.M.A.R.T.)
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+
+                            Text {
+                                text: "Quyền hệ thống (S.M.A.R.T. ổ USB)";
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: root.text-muted;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: root.is-admin ? "Administrator" : "User thường";
+                                font-size: 12px;
+                                font-weight: 700;
+                                color: root.is-admin ? root.net-up-col : root.text-muted;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        SettingCheckRow {
+                            label: "Tự động xin quyền Admin khi mở app";
+                            checked: root.opt-run-as-admin;
+                            bg-row: root.bg-sub;
+                            border-col: root.border-col;
+                            text-col: root.text-primary;
+                            toggled => { root.toggle-run-as-admin(); }
+                        }
+
+                        if root.opt-start-with-windows && root.opt-run-as-admin: Rectangle {
+                            border-radius: 8px;
+                            background: #F59E0B1A;
+                            border-width: 1px;
+                            border-color: #F59E0B55;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-top: 7px;
+                                padding-bottom: 7px;
+
+                                Text {
+                                    text: "Lưu ý: Bật cùng lúc 2 mục này sẽ hiện hộp thoại UAC mỗi lần mở máy.";
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: root.gpu-title-col;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+
+                        if !root.is-admin: Rectangle {
+                            height: 36px;
+                            border-radius: 9px;
+                            background: admin-btn-touch.has-hover ? #0284C7 : #0EA5E9;
+
+                            admin-btn-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.restart-as-admin(); }
+                            }
+
+                            Text {
+                                text: "Khởi động lại với quyền Admin";
+                                font-size: 12px;
+                                font-weight: 700;
+                                color: #FFFFFF;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+
+            // Right Column: Overlay Metric Checkboxes
+            Rectangle {
+                horizontal-stretch: 1.05;
+                preferred-width: 0px;
+                background: root.bg-card;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: root.border-col;
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+
+                    Text {
+                        text: "Thông số hiển thị trên Overlay";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: root.text-primary;
+                    }
+
+                    SettingCheckRow {
+                        label: "CPU Load (%)";
+                        checked: root.opt-show-cpu;
+                        bg-row: root.bg-sub;
+                        border-col: root.border-col;
+                        text-col: root.text-primary;
+                        toggled => { root.toggle-overlay-item("cpu"); }
+                    }
+
+                    SettingCheckRow {
+                        label: "CPU Clock (GHz)";
+                        checked: root.opt-show-cpu-clock;
+                        bg-row: root.bg-sub;
+                        border-col: root.border-col;
+                        text-col: root.text-primary;
+                        toggled => { root.toggle-overlay-item("cpu_clock"); }
+                    }
+
+                    SettingCheckRow {
+                        label: "GPU Load (%)";
+                        checked: root.opt-show-gpu;
+                        bg-row: root.bg-sub;
+                        border-col: root.border-col;
+                        text-col: root.text-primary;
+                        toggled => { root.toggle-overlay-item("gpu"); }
+                    }
+
+                    SettingCheckRow {
+                        label: "GPU Temp (°C)";
+                        checked: root.opt-show-gpu-temp;
+                        bg-row: root.bg-sub;
+                        border-col: root.border-col;
+                        text-col: root.text-primary;
+                        toggled => { root.toggle-overlay-item("gpu_temp"); }
+                    }
+
+                    SettingCheckRow {
+                        label: "System RAM (%)";
+                        checked: root.opt-show-ram;
+                        bg-row: root.bg-sub;
+                        border-col: root.border-col;
+                        text-col: root.text-primary;
+                        toggled => { root.toggle-overlay-item("ram"); }
+                    }
+
+                    SettingCheckRow {
+                        label: "GPU VRAM (%)";
+                        checked: root.opt-show-vram;
+                        bg-row: root.bg-sub;
+                        border-col: root.border-col;
+                        text-col: root.text-primary;
+                        toggled => { root.toggle-overlay-item("vram"); }
+                    }
+
+                    SettingCheckRow {
+                        label: "Network (Down / Up Mbps)";
+                        checked: root.opt-show-net;
+                        bg-row: root.bg-sub;
+                        border-col: root.border-col;
+                        text-col: root.text-primary;
+                        toggled => { root.toggle-overlay-item("net"); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component MiniOverlay inherits Window {
+    title: "RBW Overlay";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    default-font-family: "Segoe UI";
+
+    in property <color> bg-color: #0B0E14BF;
+    in property <color> border-color: #94A3B842;
+    in property <color> label-color: #94A3B8;
+    in property <color> value-color: #F8FAFC;
+    in property <color> net-down-color: #38BDF8;
+    in property <color> net-up-color: #22C55E;
+
+    in property <bool> vertical-mode: false;
+    in property <bool> locked: false;
+    in property <bool> show-cpu: true;
+    in property <bool> show-cpu-clock: false;
+    in property <bool> show-gpu: true;
+    in property <bool> show-gpu-temp: false;
+    in property <bool> show-ram: true;
+    in property <bool> show-vram: false;
+    in property <bool> show-net: true;
+
+    in property <int> cpu-load: 0;
+    in property <color> cpu-color: #22C55E;
+    in property <string> cpu-clock-text: "0.00";
+    in property <int> gpu-load: 0;
+    in property <color> gpu-color: #22C55E;
+    in property <int> gpu-temp: -1;
+    in property <color> gpu-temp-color: #22C55E;
+    in property <int> ram-pct: 0;
+    in property <color> ram-color: #22C55E;
+    in property <int> vram-pct: 0;
+    in property <color> vram-color: #22C55E;
+    in property <string> net-down-text: "0.0";
+    in property <string> net-up-text: "0.0";
+
+    callback drag-delta(length, length);
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 8px;
+        background: root.bg-color;
+        border-width: 1px;
+        border-color: root.border-color;
+
+        TouchArea {
+            mouse-cursor: root.locked ? default : grab;
+            moved => {
+                if !root.locked && self.pressed {
+                    root.drag-delta(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                }
+            }
+        }
+
+        // Compact Horizontal Overlay Layout (label+value snug together, fixed-width slots prevent jitter)
+        if !root.vertical-mode: HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 14px;
+            alignment: center;
+
+            if root.show-cpu: Rectangle {
+                width: 60px;
+                height: 100%;
+
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+
+                    Text {
+                        width: 24px;
+                        height: 100%;
+                        text: "CPU";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: root.label-color;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        width: 32px;
+                        height: 100%;
+                        text: root.cpu-load + "%";
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: root.cpu-color;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.show-cpu-clock: Rectangle {
+                width: 70px;
+                height: 100%;
+
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+
+                    Text {
+                        width: 24px;
+                        height: 100%;
+                        text: "CLK";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: root.label-color;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        width: 42px;
+                        height: 100%;
+                        text: root.cpu-clock-text + "G";
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: root.value-color;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.show-gpu: Rectangle {
+                width: 60px;
+                height: 100%;
+
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+
+                    Text {
+                        width: 24px;
+                        height: 100%;
+                        text: "GPU";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: root.label-color;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        width: 32px;
+                        height: 100%;
+                        text: root.gpu-load + "%";
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: root.gpu-color;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.show-gpu-temp: Rectangle {
+                width: 62px;
+                height: 100%;
+
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+
+                    Text {
+                        width: 26px;
+                        height: 100%;
+                        text: "TMP";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: root.label-color;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        width: 32px;
+                        height: 100%;
+                        text: root.gpu-temp >= 0 ? root.gpu-temp + "°C" : "--";
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: root.gpu-temp >= 0 ? root.gpu-temp-color : root.label-color;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.show-ram: Rectangle {
+                width: 63px;
+                height: 100%;
+
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+
+                    Text {
+                        width: 27px;
+                        height: 100%;
+                        text: "RAM";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: root.label-color;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        width: 32px;
+                        height: 100%;
+                        text: root.ram-pct + "%";
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: root.ram-color;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.show-vram: Rectangle {
+                width: 68px;
+                height: 100%;
+
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 4px;
+
+                    Text {
+                        width: 32px;
+                        height: 100%;
+                        text: "VRAM";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: root.label-color;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        width: 32px;
+                        height: 100%;
+                        text: root.vram-pct + "%";
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: root.vram-color;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.show-net: Rectangle {
+                width: 104px;
+                height: 100%;
+
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 8px;
+
+                    Text {
+                        width: 48px;
+                        height: 100%;
+                        text: "↓" + root.net-down-text;
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: root.net-down-color;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        width: 48px;
+                        height: 100%;
+                        text: "↑" + root.net-up-text;
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: root.net-up-color;
+                        horizontal-alignment: left;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Vertical Overlay Layout
+        if root.vertical-mode: VerticalLayout {
+            padding: 10px;
+            spacing: 4px;
+            alignment: center;
+
+            if root.show-cpu: HorizontalLayout {
+                height: 24px;
+                alignment: space-between;
+
+                Text {
+                    text: "CPU";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: root.label-color;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.cpu-load + "%";
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: root.cpu-color;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.show-cpu-clock: HorizontalLayout {
+                height: 24px;
+                alignment: space-between;
+
+                Text {
+                    text: "Clock";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: root.label-color;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.cpu-clock-text + " GHz";
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: root.value-color;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.show-gpu: HorizontalLayout {
+                height: 24px;
+                alignment: space-between;
+
+                Text {
+                    text: "GPU";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: root.label-color;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.gpu-load + "%";
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: root.gpu-color;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.show-gpu-temp: HorizontalLayout {
+                height: 24px;
+                alignment: space-between;
+
+                Text {
+                    text: "GPU Temp";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: root.label-color;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.gpu-temp >= 0 ? root.gpu-temp + "°C" : "--";
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: root.gpu-temp >= 0 ? root.gpu-temp-color : root.label-color;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.show-ram: HorizontalLayout {
+                height: 24px;
+                alignment: space-between;
+
+                Text {
+                    text: "RAM";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: root.label-color;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.ram-pct + "%";
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: root.ram-color;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.show-vram: HorizontalLayout {
+                height: 24px;
+                alignment: space-between;
+
+                Text {
+                    text: "VRAM";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: root.label-color;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.vram-pct + "%";
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: root.vram-color;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.show-net: HorizontalLayout {
+                height: 24px;
+                alignment: space-between;
+
+                Text {
+                    text: "↓ Down";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: root.label-color;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.net-down-text + " Mbps";
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: root.net-down-color;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.show-net: HorizontalLayout {
+                height: 24px;
+                alignment: space-between;
+
+                Text {
+                    text: "↑ Up";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: root.label-color;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.net-up-text + " Mbps";
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: root.net-up-color;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
