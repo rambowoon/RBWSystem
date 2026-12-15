@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::io::{self, Write};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,9 +21,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use rbw_system::elevation::{
-    acquire_single_instance, configure_overlay_window, focus_existing_main_window, is_elevated,
+    acquire_single_instance, close_show_window_handle, configure_overlay_window,
+    create_show_window_event, focus_existing_main_window, is_elevated,
     is_start_with_windows_enabled, raise_overlay_topmost, relaunch_as_admin,
-    set_start_with_windows, sync_start_with_windows_entry,
+    set_start_with_windows, signal_show_window_handle, sync_start_with_windows_entry,
+    wait_show_window_handle,
 };
 use rbw_system::icon::generate_slint_window_icon;
 use rbw_system::model::TelemetryPayload;
@@ -111,6 +114,7 @@ enum RunMode {
         smoke_test: bool,
         no_auto_elevate: bool,
         force_show: bool,
+        autostart: bool,
     },
     CliTicks(u64),
 }
@@ -119,6 +123,7 @@ fn parse_run_mode() -> RunMode {
     let mut smoke_test = false;
     let mut no_auto_elevate = false;
     let mut force_show = false;
+    let mut autostart = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--ticks" {
@@ -133,12 +138,15 @@ fn parse_run_mode() -> RunMode {
             no_auto_elevate = true;
         } else if arg == "--show-window" {
             force_show = true;
+        } else if arg == "--autostart" {
+            autostart = true;
         }
     }
     RunMode::Gui {
         smoke_test,
         no_auto_elevate,
         force_show,
+        autostart,
     }
 }
 
@@ -149,8 +157,9 @@ fn main() {
             smoke_test,
             no_auto_elevate,
             force_show,
+            autostart,
         } => {
-            if let Err(err) = run_gui(smoke_test, no_auto_elevate, force_show) {
+            if let Err(err) = run_gui(smoke_test, no_auto_elevate, force_show, autostart) {
                 eprintln!("[rbw-system] GUI error: {err}");
                 std::process::exit(1);
             }
@@ -199,6 +208,7 @@ fn run_gui(
     smoke_test: bool,
     no_auto_elevate: bool,
     force_show: bool,
+    autostart: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut initial_guard = if smoke_test {
         None
@@ -230,6 +240,8 @@ fn run_gui(
         drop(initial_guard.take());
         let args = if force_show {
             "--no-auto-elevate --show-window"
+        } else if autostart {
+            "--no-auto-elevate --autostart"
         } else {
             "--no-auto-elevate"
         };
@@ -240,7 +252,8 @@ fn run_gui(
     }
 
     let instance_guard = Rc::new(RefCell::new(initial_guard));
-    let start_main_visible = smoke_test || force_show || !initial_settings.start_minimized_to_tray;
+    let start_main_visible =
+        smoke_test || force_show || !(autostart && initial_settings.start_minimized_to_tray);
     let start_overlay_visible = !smoke_test && initial_settings.pinned;
     let start_click_through = initial_settings.overlay_click_through;
     let start_udp = initial_settings.udp_enabled;
@@ -672,6 +685,29 @@ fn run_gui(
 
     let worker_handle = spawn_telemetry_worker(app.as_weak(), overlay.as_weak(), control.clone());
 
+    let show_quit_flag = Arc::new(AtomicBool::new(false));
+    let show_event_handle = if smoke_test {
+        None
+    } else {
+        create_show_window_event()
+    };
+    let show_waiter_thread = show_event_handle.map(|raw| {
+        let quit_flag = Arc::clone(&show_quit_flag);
+        std::thread::Builder::new()
+            .name("rbw-show-waiter".to_string())
+            .spawn(move || {
+                while wait_show_window_handle(raw) {
+                    if quit_flag.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let _ = slint::invoke_from_event_loop(|| {
+                        dispatch_tray_command(TrayCommand::ShowWindow);
+                    });
+                }
+            })
+            .expect("failed to spawn show-window waiter thread")
+    });
+
     if start_main_visible {
         app.show()?;
         sync_auto_switch_timer(&app, &control, &auto_switch_timer);
@@ -773,6 +809,15 @@ fn run_gui(
     };
 
     slint::run_event_loop_until_quit()?;
+
+    show_quit_flag.store(true, Ordering::Release);
+    if let Some(raw) = show_event_handle {
+        signal_show_window_handle(raw);
+        if let Some(handle) = show_waiter_thread {
+            let _ = handle.join();
+        }
+        close_show_window_handle(raw);
+    }
 
     let _ = overlay.window().hide();
     let _ = app.window().hide();

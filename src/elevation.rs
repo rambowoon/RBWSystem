@@ -4,7 +4,7 @@ use std::time::Duration;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND,
-    ERROR_SUCCESS, HANDLE,
+    ERROR_SUCCESS, HANDLE, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Registry::{
@@ -12,7 +12,10 @@ use windows::Win32::System::Registry::{
     RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE,
     REG_SZ, REG_VALUE_TYPE,
 };
-use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Threading::{
+    CreateEventW, CreateMutexW, GetCurrentProcess, OpenProcessToken, SetEvent, WaitForSingleObject,
+    INFINITE,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetWindowLongW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongW,
@@ -25,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const RUN_SUBKEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE_NAME: PCWSTR = w!("RBWSystemMonitor");
 const SINGLE_INSTANCE_MUTEX: PCWSTR = w!("Local\\RBWSystemMonitor_SingleInstance");
+const SHOW_WINDOW_EVENT: PCWSTR = w!("Local\\RBWSystemMonitor_ShowWindow");
 
 /// Holds the named Win32 mutex guaranteeing a single running GUI instance.
 pub struct SingleInstanceGuard(HANDLE);
@@ -60,8 +64,60 @@ pub fn acquire_single_instance(retry_on_relaunch: bool) -> Option<SingleInstance
     None
 }
 
+/// Creates the named Win32 auto-reset event used to wake an existing tray-hidden instance.
+pub fn create_show_window_event() -> Option<usize> {
+    let handle = unsafe { CreateEventW(None, false, false, SHOW_WINDOW_EVENT) }.ok()?;
+    if handle.is_invalid() {
+        None
+    } else {
+        Some(handle.0 as usize)
+    }
+}
+
+/// Signals the named Win32 event to wake up the existing instance's main window.
+pub fn signal_existing_show_window() {
+    if let Ok(handle) = unsafe { CreateEventW(None, false, false, SHOW_WINDOW_EVENT) } {
+        if !handle.is_invalid() {
+            unsafe {
+                let _ = SetEvent(handle);
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+}
+
+/// Signals a held show-window event handle (used on shutdown to unblock the waiter thread).
+pub fn signal_show_window_handle(raw: usize) {
+    let handle = HANDLE(raw as *mut c_void);
+    if !handle.is_invalid() {
+        unsafe {
+            let _ = SetEvent(handle);
+        }
+    }
+}
+
+/// Blocks until the show-window event is signaled; returns `true` if signaled cleanly.
+pub fn wait_show_window_handle(raw: usize) -> bool {
+    let handle = HANDLE(raw as *mut c_void);
+    if handle.is_invalid() {
+        return false;
+    }
+    unsafe { WaitForSingleObject(handle, INFINITE) == WAIT_OBJECT_0 }
+}
+
+/// Closes a previously created show-window event handle.
+pub fn close_show_window_handle(raw: usize) {
+    let handle = HANDLE(raw as *mut c_void);
+    if !handle.is_invalid() {
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+    }
+}
+
 /// Restores and brings an existing `RBW System Monitor` window to the foreground.
 pub fn focus_existing_main_window() {
+    signal_existing_show_window();
     if let Ok(hwnd) = unsafe { FindWindowW(None, w!("RBW System Monitor")) } {
         if !hwnd.0.is_null() {
             unsafe {
@@ -203,6 +259,10 @@ pub fn relaunch_as_admin(extra_args: &str) -> bool {
     (hinst.0 as isize) > 32
 }
 
+fn expected_startup_cmd(exe_str: &str) -> String {
+    format!("\"{exe_str}\" --autostart")
+}
+
 /// Registers or removes the current executable in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 pub fn set_start_with_windows(enabled: bool) -> bool {
     if enabled {
@@ -212,7 +272,7 @@ pub fn set_start_with_windows(enabled: bool) -> bool {
         let Some(exe_str) = exe_path.to_str() else {
             return false;
         };
-        let cmd = format!("\"{exe_str}\"");
+        let cmd = expected_startup_cmd(exe_str);
         let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
         let bytes = unsafe {
             std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2)
@@ -314,23 +374,16 @@ fn read_start_with_windows_raw() -> Option<String> {
     }
 
     let raw = String::from_utf16_lossy(&wide).trim().to_string();
-    let unquoted = raw
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or(&raw)
-        .trim()
-        .to_string();
-
-    if unquoted.is_empty() {
+    if raw.is_empty() {
         None
     } else {
-        Some(unquoted)
+        Some(raw)
     }
 }
 
-/// Checks whether the `RBWSystemMonitor` Run entry exists and matches the current executable path.
+/// Checks whether the `RBWSystemMonitor` Run entry exists and matches the current executable + `--autostart`.
 pub fn is_start_with_windows_enabled() -> bool {
-    let Some(reg_path) = read_start_with_windows_raw() else {
+    let Some(reg_cmd) = read_start_with_windows_raw() else {
         return false;
     };
     let Ok(exe_path) = std::env::current_exe() else {
@@ -339,12 +392,12 @@ pub fn is_start_with_windows_enabled() -> bool {
     let Some(exe_str) = exe_path.to_str() else {
         return false;
     };
-    reg_path.eq_ignore_ascii_case(exe_str)
+    reg_cmd.eq_ignore_ascii_case(&expected_startup_cmd(exe_str))
 }
 
-/// If a Run registry entry exists for an older executable location, updates it to the current `.exe`.
+/// If a Run registry entry exists for an older executable location or missing `--autostart`, updates it.
 pub fn sync_start_with_windows_entry() -> bool {
-    let Some(reg_path) = read_start_with_windows_raw() else {
+    let Some(reg_cmd) = read_start_with_windows_raw() else {
         return false;
     };
     let Ok(exe_path) = std::env::current_exe() else {
@@ -353,7 +406,7 @@ pub fn sync_start_with_windows_entry() -> bool {
     let Some(exe_str) = exe_path.to_str() else {
         return false;
     };
-    if reg_path.eq_ignore_ascii_case(exe_str) {
+    if reg_cmd.eq_ignore_ascii_case(&expected_startup_cmd(exe_str)) {
         true
     } else {
         set_start_with_windows(true)
